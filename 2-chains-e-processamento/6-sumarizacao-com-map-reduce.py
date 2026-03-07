@@ -1,8 +1,25 @@
+"""
+Importações atualizadas para LangChain 1.x
+VERBOSE lido do .env — controla se mostra ou não o processo
+VERBOSE=true  → mostra cada chunk e resumo parcial (modo debug)
+VERBOSE=false → mostra só o resultado final (modo produção)
+"""
 from langchain_openai import ChatOpenAI
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain.chains.summarize import load_summarize_chain
+from langchain_core.prompts import PromptTemplate
+from langchain_core.output_parsers import StrOutputParser
 from dotenv import load_dotenv
+import os
+
 load_dotenv()
+
+"""
+Lê as variáveis do .env
+MODEL_NAME: modelo da OpenAI a usar
+VERBOSE: se True mostra o processo, se False mostra só o resultado
+"""
+MODEL_NAME = os.getenv("MODEL_NAME")
+VERBOSE = False
 
 long_text = """
 Dawn threads a pale gold through the alley of glass.
@@ -37,19 +54,79 @@ This urban orchestra plays from dawn until dusk,
 a endless song of ambition, struggle, and hope.
 """
 
+"""
+Divide o texto em chunks menores
+chunk_size=250: cada pedaço tem no máximo 250 caracteres
+chunk_overlap=70: preserva contexto entre chunks
+"""
 splitter = RecursiveCharacterTextSplitter(
-    chunk_size=250, chunk_overlap=70, 
+    chunk_size=250,
+    chunk_overlap=70,
 )
 
 parts = splitter.create_documents([long_text])
 
-# for part in parts:
-#     print(part.page_content)
-#     print("-"*30)
+"""
+Template MAP — resume cada chunk individualmente
+"""
+map_prompt = PromptTemplate(
+    input_variables=["text"],
+    template="""Write a concise summary of the following text:
 
-llm = ChatOpenAI(model="gpt-5-nano", temperature=0)
+{text}
 
-chain_sumarize = load_summarize_chain(llm, chain_type="map_reduce", verbose=True)
+CONCISE SUMMARY:"""
+)
 
-result = chain_sumarize.invoke({"input_documents": parts})
+"""
+Template REDUCE — consolida todos os resumos em um final
+"""
+reduce_prompt = PromptTemplate(
+    input_variables=["text"],
+    template="""You have summaries of different parts of a text.
+Write a single cohesive final summary:
+
+{text}
+
+FINAL SUMMARY:"""
+)
+
+"""
+Modelo lido do .env
+temperatura 0 = respostas determinísticas e precisas
+"""
+llm = ChatOpenAI(model=MODEL_NAME, temperature=0)
+
+"""
+ETAPA MAP — resume cada chunk individualmente
+se VERBOSE=true mostra cada chunk e seu resumo
+se VERBOSE=false processa silenciosamente
+"""
+map_chain = map_prompt | llm | StrOutputParser()
+
+if VERBOSE:
+    print("=== ETAPA MAP — resumindo cada chunk ===")
+
+summaries = []
+for i, part in enumerate(parts):
+    summary = map_chain.invoke({"text": part.page_content})
+    summaries.append(summary)
+
+    if VERBOSE:
+        print(f"\nChunk {i+1}:")
+        print(part.page_content)
+        print("-" * 30)
+        print(f"Resumo: {summary}")
+
+"""
+ETAPA REDUCE — consolida todos os resumos em um final
+"""
+reduce_chain = reduce_prompt | llm | StrOutputParser()
+
+all_summaries = "\n".join(summaries)
+
+if VERBOSE:
+    print("\n=== ETAPA REDUCE — resumo final ===")
+
+result = reduce_chain.invoke({"text": all_summaries})
 print(result)
