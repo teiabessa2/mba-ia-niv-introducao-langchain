@@ -1,7 +1,13 @@
+"""
+Importações atualizadas para LangChain 1.x
+load_summarize_chain foi removido — substituído por chain moderna com LCEL
+"""
 from langchain_openai import ChatOpenAI
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain.chains.summarize import load_summarize_chain
+from langchain_core.prompts import PromptTemplate
+from langchain_core.output_parsers import StrOutputParser
 from dotenv import load_dotenv
+
 load_dotenv()
 
 long_text = """
@@ -37,19 +43,73 @@ This urban orchestra plays from dawn until dusk,
 a endless song of ambition, struggle, and hope.
 """
 
+"""
+Divide o texto em chunks menores
+chunk_size=250: cada pedaço tem no máximo 250 caracteres
+chunk_overlap=70: os últimos 70 caracteres do chunk anterior
+                  aparecem no início do próximo — preserva contexto
+"""
 splitter = RecursiveCharacterTextSplitter(
-    chunk_size=250, chunk_overlap=70, 
+    chunk_size=250,
+    chunk_overlap=70,
 )
 
 parts = splitter.create_documents([long_text])
 
-# for part in parts:
-#     print(part.page_content)
-#     print("-"*30)
+"""
+Template de sumarização
+recebe cada chunk e pede um resumo conciso
+"""
+summary_prompt = PromptTemplate(
+    input_variables=["text"],
+    template="""Write a concise summary of the following text:
+    
+{text}
 
-llm = ChatOpenAI(model="gpt-5-nano", temperature=0)
+CONCISE SUMMARY:"""
+)
 
-chain_sumarize = load_summarize_chain(llm, chain_type="stuff", verbose=False)
+"""
+Modelo da OpenAI com temperatura 0
+temperatura 0 = respostas determinísticas, precisas
+"""
+llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
 
-result = chain_sumarize.invoke({"input_documents": parts})
-print(result["output_text"])
+"""
+Chain de sumarização usando LCEL (forma moderna do LangChain 1.x)
+substitui o load_summarize_chain removido na versão 1.x
+
+fluxo:
+chunk de texto → prompt montado → llm → string do resumo
+"""
+chain_summarize = summary_prompt | llm | StrOutputParser()
+
+"""
+Sumariza cada chunk individualmente
+e junta todos os resumos em um texto único
+"""
+summaries = []
+for part in parts:
+    summary = chain_summarize.invoke({"text": part.page_content})
+    summaries.append(summary)
+
+"""
+Faz um resumo final de todos os resumos parciais
+consolida tudo em uma resposta única
+"""
+final_prompt = PromptTemplate(
+    input_variables=["text"],
+    template="""You have the following summaries of different parts of a text.
+Write a single cohesive final summary:
+
+{text}
+
+FINAL SUMMARY:"""
+)
+
+final_chain = final_prompt | llm | StrOutputParser()
+
+all_summaries = "\n".join(summaries)
+result = final_chain.invoke({"text": all_summaries})
+
+print(result)
